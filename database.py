@@ -90,6 +90,16 @@ def save_matches(user_id: str, search_id: str, matches: list[MatchResult]) -> li
     response = supabase.table('job_matches').insert(rows).execute()
     return response.data
 
+#title and company of jobs this user already has, so the digest does not repeat them
+def get_seen_jobs(user_id: str) -> set[tuple[str, str]]:
+    response = supabase.table('job_matches')\
+        .select('title, company')\
+        .eq('user_id', user_id)\
+        .order('created_at', desc=True)\
+        .limit(1000)\
+        .execute()
+    return {((row['title'] or '').lower(), (row['company'] or '').lower()) for row in response.data}
+
 def get_matches(user_id: str, limit: int=10) -> list[dict]:
     response = supabase.table('job_matches')\
         .select('*')\

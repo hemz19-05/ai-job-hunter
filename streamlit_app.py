@@ -572,7 +572,7 @@ def read_resume(**source):
 # ---------- job alerts ----------
 def alerts_page():
     with st.container(width=640):
-        title('Job alerts', 'Get an email each day with your 10 best matches.')
+        title('Job alerts', 'Get an email each day with your 10 best new matches.')
         if not state.user:
             st.info('Sign in to turn on job alerts.')
             if st.button('Sign in', type='primary'):
@@ -870,7 +870,7 @@ def invite_only():
         state.invited = True
         return
     with st.container(width=440):
-        title('AI Job Hunter', 'This demo is invite only. Enter the code you were given.')
+        title('AI Job Hunter', 'This app is invite only. Enter the code you were given.')
         with st.form('invite'):
             given = st.text_input('Invite code', type='password', autocomplete='off')
             go = st.form_submit_button('Continue', type='primary')

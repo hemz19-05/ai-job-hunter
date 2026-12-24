@@ -1,13 +1,18 @@
 #schedules and sends top 5 job matches daily - resend
+import io
 import os
+import smtplib
+import ssl
 import sys
+from contextlib import nullcontext, redirect_stdout
+from email.message import EmailMessage
 from html import escape
 import resend
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from google.adk.agents import Agent
 from schema import ResumeData, JobListing, MatchResult
-from database import get_active_subscriptions, get_resume, save_search, save_matches, update_last_sent
+from database import get_active_subscriptions, get_resume, get_seen_jobs, save_search, save_matches, update_last_sent
 from job_parser import parse_jobs
 from match_ranker import rank_jobs
 from dotenv import load_dotenv
@@ -15,6 +20,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 resend.api_key = os.getenv('RESEND_API_KEY')
+
+#Set SMTP_USER and SMTP_PASSWORD to send from a mailbox such as Gmail (use an app password).
+#This can email anyone. Without them, Resend is used.
+SMTP_HOST = os.getenv('SMTP_HOST') or 'smtp.gmail.com'
+SMTP_USER = os.getenv('SMTP_USER') or ''
+SMTP_PASSWORD = (os.getenv('SMTP_PASSWORD') or '').replace(' ', '')
 
 #Resend's test sender only delivers to the Resend account owner. To email other people,
 #verify a domain in Resend and set RESEND_FROM=AI Job Hunter <jobs@yourdomain.com> in .env
@@ -83,13 +94,29 @@ def build_email_html(matches: list[MatchResult], user_name: str) -> str:
     </html>
     """
 
+def send_smtp(to_email: str, subject: str, html: str):
+    message = EmailMessage()
+    message['From'] = f'AI Job Hunter <{SMTP_USER}>'
+    message['To'] = to_email
+    message['Subject'] = subject
+    message.set_content('Open this email in an app that shows HTML to see your job matches.')
+    message.add_alternative(html, subtype='html')
+    with smtplib.SMTP_SSL(SMTP_HOST, 465, context=ssl.create_default_context(), timeout=30) as server:
+        server.login(SMTP_USER, SMTP_PASSWORD)
+        server.send_message(message)
+
 def send_email(to_email: str, user_name: str, matches: list[MatchResult]) -> bool:
     try:
         html = build_email_html(matches, user_name)
+        subject = f'Your Top {min(len(matches), 10)} Job Matches Today'
+        if SMTP_USER and SMTP_PASSWORD:
+            send_smtp(to_email, subject, html)
+            print(f'Email sent to {to_email}')
+            return True
         response = resend.Emails.send({
             'from': RESEND_FROM,
             'to': [to_email],
-            'subject': f'Your Top {min(len(matches), 10)} Job Matches Today',
+            'subject': subject,
             'html': html
         })
         print(f'Email sent to {to_email} - ID: {response["id"]}')
@@ -105,53 +132,57 @@ email_agent = Agent(
     tools=[]
 )
 
-def run_daily_emails():
-    print('Running daily job digest...')
+def send_digest(sub: dict) -> str:
+    resume_data = get_resume(sub['user_id'])
+    if not resume_data:
+        return 'skipped, no resume saved'
+
+    location = sub['location'] or ''
+    jobs = parse_jobs(keywords=sub['keywords'], location=location)
+    seen = get_seen_jobs(sub['user_id'])
+    new_jobs = []
+    for job in jobs:
+        key = (job.title.lower(), job.company.lower())
+        if key not in seen:
+            seen.add(key)
+            new_jobs.append(job)
+    if not new_jobs:
+        return f'nothing sent, none of the {len(jobs)} jobs found are new'
+
+    matches = rank_jobs(ResumeData(**resume_data), new_jobs)
+    if not matches:
+        raise RuntimeError('no jobs could be scored')
+
+    if not send_email(sub['email'], resume_data.get('full_name') or 'Job Seeker', matches[:10]):
+        raise RuntimeError('the email could not be sent')
+
+    #saved after sending, so a failed email is tried again the next day
+    search_id = save_search(sub['user_id'], sub['keywords'], location)
+    save_matches(sub['user_id'], search_id, matches)
+    update_last_sent(sub['id'])
+    return f'sent {min(len(matches), 10)} jobs'
+
+#returns how many people could not be emailed
+def run_daily_emails() -> int:
     subscriptions = get_active_subscriptions()
-    print(f'Active subcribers: {len(subscriptions)}')
-    
-    for sub in subscriptions:
+    print(f'Daily digest: {len(subscriptions)} active subscribers')
+
+    #logs of a public GitHub repo are public, so keep names, emails and searches out of them
+    private = os.getenv('GITHUB_ACTIONS') == 'true'
+    failed = 0
+    for number, sub in enumerate(subscriptions, 1):
         try:
-            user_id = sub['user_id']
-            email = sub['email']
-            keywords = sub['keywords']
-            location = sub['location'] or ''
-
-            print(f'Processing: {email}')
-
-            resume_data = get_resume(user_id)
-            if not resume_data:
-                print(f'No resume found for {email}, skipping')
-                continue 
-
-            resume = ResumeData(**resume_data)
-
-            jobs = parse_jobs(keywords=keywords, location=location)
-            if not jobs:
-                print(f'No jobs found for {email}, skipping')
-                continue
-
-            matches = rank_jobs(resume, jobs)
-            if not matches:
-                print(f'No jobs could be scored for {email}, skipping')
-                continue
-            top_matches = matches[:10]
-
-            search_id = save_search(user_id, keywords, location)
-            save_matches(user_id, search_id, matches)
-
-            user_name = resume_data.get('full_name') or 'Job Seeker'
-            sent = send_email(email, user_name, top_matches)
-
-            if sent:
-                update_last_sent(sub['id'])
-                print(f'Done for {email} - {len(top_matches)} jobs sent.')
-
+            with redirect_stdout(io.StringIO()) if private else nullcontext():
+                result = send_digest(sub)
         except Exception as e:
-            print(f'Error processing {sub.get("email", "unknown")}: {e}')
-            continue
-    
-    print('Daily digest complete!')
+            failed += 1
+            result = f'failed, {type(e).__name__}' if private else f'failed, {e}'
+            if isinstance(e, RuntimeError):
+                result = f'failed, {e}'
+        print(f'Subscriber {number}: {result}')
+
+    print(f'Daily digest complete, {failed} failed')
+    return failed
 
 def schedule_email():
     scheduler = BlockingScheduler(timezone=DIGEST_TIMEZONE)
@@ -174,6 +205,6 @@ if __name__=='__main__':
     #python email_scheduler.py        -> send every day
     #python email_scheduler.py --now  -> send once now, for testing
     if '--now' in sys.argv:
-        run_daily_emails()
+        sys.exit(1 if run_daily_emails() else 0)
     else:
         schedule_email()

@@ -13,7 +13,7 @@ Search live job listings, see how well each one fits your resume, and download a
 - **Tailored resumes:** download a PDF rewritten for one job, based on your real experience.
 - **Direct links:** go to the job posting itself where a direct link is available.
 - **Accounts:** sign in with email or Google, reset a forgotten password, and reopen saved matches.
-- **Daily job alerts:** get your 10 best matches by email.
+- **Daily job alerts:** get your 10 best new matches by email.
 - **Sample mode:** try the results page with made-up data, with no resume or account.
 
 ## Architecture
@@ -31,7 +31,7 @@ The Streamlit app, the FastAPI routes and the email scheduler share the same Pyt
 | AI | Google Gemini 2.5 Flash |
 | Job listings | SerpAPI (Google Jobs), Adzuna |
 | Sign-in and database | Supabase (Auth and PostgreSQL) |
-| Email | Resend, APScheduler |
+| Daily emails | GitHub Actions or APScheduler, Gmail SMTP or Resend |
 | PDF | PyPDF2 (reading), ReportLab (writing) |
 
 ## Run it on your computer
@@ -78,7 +78,8 @@ You need Python 3.10 or newer.
 | `SERPAPI_API_KEY` | Job search |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Extra listings in the countries Adzuna covers |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | Accounts, saved matches, job alerts |
-| `RESEND_API_KEY` | Daily emails |
+| `RESEND_API_KEY` | Daily emails through Resend |
+| `SMTP_USER`, `SMTP_PASSWORD` | Daily emails through Gmail instead (use an app password) |
 
 Optional settings: `RESEND_FROM` (sender address), `DIGEST_HOUR` (default 8), `DIGEST_TIMEZONE` (default Asia/Kuala_Lumpur) and `APP_URL` (the app's public address, if it runs behind a proxy). Set `ACCESS_CODE` to make the app invite only: visitors need the code, or a link ending in `?invite=CODE`.
 
@@ -95,7 +96,9 @@ python email_scheduler.py          # sends every day, keep it running
 python email_scheduler.py --now    # sends once now, for testing
 ```
 
-Resend's default test sender only delivers to your own Resend account address. To email other people, verify a domain in Resend and set `RESEND_FROM`.
+To email other people, set `SMTP_USER` and `SMTP_PASSWORD` to a Gmail address and its app password. Without them the app uses Resend, whose test sender only delivers to your own Resend account address until you verify a domain and set `RESEND_FROM`.
+
+To send without your computer, `.github/workflows/daily-digest.yml` runs the same job every day on GitHub. Add the keys above as repository secrets under **Settings > Secrets and variables > Actions**. Keep names, emails and searches out of any extra logging, because the logs of a public repository are public.
 
 ### Run the API
 
