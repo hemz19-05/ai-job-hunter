@@ -1,6 +1,8 @@
 # UI for AI Job Hunter. Run with: streamlit run streamlit_app.py
+import hmac
 import os
 import re
+import time
 from html import escape
 from urllib.parse import urlsplit
 
@@ -88,7 +90,7 @@ state = st.session_state
 for key, default in {'user': None, 'resume': None, 'resume_id': None, 'entries': [], 'pdfs': {}, 'sample': False,
                      'search': ([], ''), 'search_id': None, 'run': 0, 'searched': False,
                      'forgot': False, 'reset_client': None, 'reset_email': '', 'notice': None, 'go_home': False,
-                     'next_token': None, 'page': 0, 'page_view': None}.items():
+                     'next_token': None, 'page': 0, 'page_view': None, 'invited': False, 'go_account': False}.items():
     state.setdefault(key, default)
 
 
@@ -617,7 +619,9 @@ def account_page():
                 if st.button('Open saved matches', type='primary'):
                     open_saved()
                 if st.button('Sign out'):
+                    invited = state.invited
                     state.clear()
+                    state.invited = invited
                     st.rerun()
         elif state.forgot:
             forgot_form()
@@ -692,6 +696,7 @@ def google_link() -> str:
     import auth_flow
     # carried over, because coming back from Google starts a new session
     keep = {} if state.sample else {k: state[k] for k in ('resume', 'entries', 'search', 'searched')}
+    keep['invited'] = state.invited
     return auth_flow.google_url(app_url(), browser_id(), keep)
 
 
@@ -759,7 +764,7 @@ def handle_return():
                                  'Please try again.')
         return
     if kind == 'reset':
-        state.update(reset_client=client, reset_email=user.email, user=None)
+        state.update(reset_client=client, reset_email=user.email, user=None, go_account=True)
         return
     state.update(keep)
     name = (user.user_metadata or {}).get('full_name') or user.email
@@ -852,7 +857,34 @@ def signed_in(user):
             state.resume_id = saved['id']
 
 
+def invite_only():
+    """If ACCESS_CODE is set, let in only people with the code or a link ending in ?invite=CODE."""
+    wanted = os.getenv('ACCESS_CODE', '').strip()
+    if not wanted or state.invited:
+        return
+
+    def matches(given):
+        return hmac.compare_digest(given.strip().encode(), wanted.encode())
+
+    if matches(st.query_params.get('invite', '')):
+        state.invited = True
+        return
+    with st.container(width=440):
+        title('AI Job Hunter', 'This demo is invite only. Enter the code you were given.')
+        with st.form('invite'):
+            given = st.text_input('Invite code', type='password', autocomplete='off')
+            go = st.form_submit_button('Continue', type='primary')
+        if go and matches(given):
+            state.invited = True
+            st.rerun()
+        elif go:
+            time.sleep(1)  # slows down guessing
+            st.error('That code is not right. Check it and try again.')
+    st.stop()
+
+
 handle_return()
+invite_only()
 JOBS = st.Page(jobs_page, title='Find jobs', url_path='jobs', default=True)
 RESUME = st.Page(resume_page, title='My resume', url_path='resume')
 ALERTS = st.Page(alerts_page, title='Job alerts', url_path='alerts')
@@ -861,4 +893,7 @@ page = st.navigation([JOBS, RESUME, ALERTS, ACCOUNT], position='top')
 if state.go_home:
     state.go_home = False
     st.switch_page(JOBS)
+if state.go_account:  # the invite page can come first and lose the address
+    state.go_account = False
+    st.switch_page(ACCOUNT)
 page.run()

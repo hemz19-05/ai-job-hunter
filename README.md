@@ -80,7 +80,7 @@ You need Python 3.10 or newer.
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | Accounts, saved matches, job alerts |
 | `RESEND_API_KEY` | Daily emails |
 
-Optional settings: `RESEND_FROM` (sender address), `DIGEST_HOUR` (default 8), `DIGEST_TIMEZONE` (default Asia/Kuala_Lumpur) and `APP_URL` (the app's public address, if it runs behind a proxy).
+Optional settings: `RESEND_FROM` (sender address), `DIGEST_HOUR` (default 8), `DIGEST_TIMEZONE` (default Asia/Kuala_Lumpur) and `APP_URL` (the app's public address, if it runs behind a proxy). Set `ACCESS_CODE` to make the app invite only: visitors need the code, or a link ending in `?invite=CODE`.
 
 ### Set up accounts
 
