@@ -1,4 +1,4 @@
-#schedules and sends top 5 job matches daily - resend
+#emails each subscriber their top 10 new job matches daily - Gmail or Resend
 import io
 import os
 import smtplib
