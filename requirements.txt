@@ -1,0 +1,16 @@
+streamlit>=1.65
+supabase>=2.0
+google-genai
+google-adk
+PyPDF2
+reportlab
+google-search-results
+requests
+resend
+apscheduler<4
+python-dotenv
+pydantic[email]
+fastapi
+python-multipart
+httpx
+uvicorn

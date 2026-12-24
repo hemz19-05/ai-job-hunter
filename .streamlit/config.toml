@@ -1,0 +1,22 @@
+[client]
+toolbarMode = "minimal"
+
+[server]
+maxUploadSize = 10
+enableStaticServing = true
+
+[theme]
+base = "light"
+primaryColor = "#0B7261"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F4"
+textColor = "#14213D"
+borderColor = "#D3DCDA"
+baseRadius = "6px"
+font = "Hanken, 'Segoe UI', Arial, sans-serif"
+
+[[theme.fontFaces]]
+family = "Hanken"
+url = "app/static/hanken-grotesk.woff2"
+weight = "100 900"
+style = "normal"
