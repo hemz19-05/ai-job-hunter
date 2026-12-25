@@ -572,7 +572,7 @@ def read_resume(**source):
 # ---------- job alerts ----------
 def alerts_page():
     with st.container(width=640):
-        title('Job alerts', 'Get an email each day with your 10 best new matches.')
+        title('Job alerts', 'Get an email each day with your 5 best new matches.')
         if not state.user:
             st.info('Sign in to turn on job alerts.')
             if st.button('Sign in', type='primary'):

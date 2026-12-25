@@ -1,4 +1,4 @@
-#emails each subscriber their top 10 new job matches daily - Gmail or Resend
+#emails each subscriber their top 5 new job matches daily - Gmail or Resend
 import io
 import os
 import smtplib
@@ -13,7 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 from google.adk.agents import Agent
 from schema import ResumeData, JobListing, MatchResult
 from database import get_active_subscriptions, get_resume, get_seen_jobs, save_search, save_matches, update_last_sent
-from job_parser import parse_jobs
+from job_parser import parse_jobs_page
 from match_ranker import rank_jobs
 from dotenv import load_dotenv
 
@@ -30,13 +30,16 @@ SMTP_PASSWORD = (os.getenv('SMTP_PASSWORD') or '').replace(' ', '')
 #Resend's test sender only delivers to the Resend account owner. To email other people,
 #verify a domain in Resend and set RESEND_FROM=AI Job Hunter <jobs@yourdomain.com> in .env
 RESEND_FROM = os.getenv('RESEND_FROM') or 'AI Job Hunter <onboarding@resend.dev>'
+DIGEST_JOBS = 5 #most jobs in one email
 DIGEST_HOUR = int(os.getenv('DIGEST_HOUR') or 8)
+#Most job searches per person per day. Google gives about 10 jobs per search, and many are repeats.
+DIGEST_MAX_SEARCHES = int(os.getenv('DIGEST_MAX_SEARCHES') or 2)
 DIGEST_TIMEZONE = os.getenv('DIGEST_TIMEZONE') or 'Asia/Kuala_Lumpur'
 
 
 def build_email_html(matches: list[MatchResult], user_name: str) -> str:
     jobs_html = ''
-    for i, match in enumerate(matches[:10], 1):
+    for i, match in enumerate(matches[:DIGEST_JOBS], 1):
         missing = escape(', '.join(match.missing_skills[:3])) if match.missing_skills else 'None'
         #Adzuna's terms ask for this label on every one of their adverts
         credit = '''<p style="margin:8px 0 0 0; font-size:13px;">
@@ -82,7 +85,7 @@ def build_email_html(matches: list[MatchResult], user_name: str) -> str:
             <p style="color:#aaa; margin:8px 0 0 0;">Your Daily Job Digest</p>
         </div>
         <p style="font-size:16px;">Hi <b>{escape(user_name)}</b>,</p>
-        <p>Here are your <b>top {min(len(matches), 10)} job matches</b> for today:</p>
+        <p>Here are your <b>top {min(len(matches), DIGEST_JOBS)} job matches</b> for today:</p>
         {jobs_html}
         <div style="border-top:1px solid #eee; margin-top:25px;
                     padding-top:15px; text-align:center; color:#888; font-size:12px;">
@@ -108,7 +111,7 @@ def send_smtp(to_email: str, subject: str, html: str):
 def send_email(to_email: str, user_name: str, matches: list[MatchResult]) -> bool:
     try:
         html = build_email_html(matches, user_name)
-        subject = f'Your Top {min(len(matches), 10)} Job Matches Today'
+        subject = f'Your Top {min(len(matches), DIGEST_JOBS)} Job Matches Today'
         if SMTP_USER and SMTP_PASSWORD:
             send_smtp(to_email, subject, html)
             print(f'Email sent to {to_email}')
@@ -138,29 +141,40 @@ def send_digest(sub: dict) -> str:
         return 'skipped, no resume saved'
 
     location = sub['location'] or ''
-    jobs = parse_jobs(keywords=sub['keywords'], location=location)
     seen = get_seen_jobs(sub['user_id'])
-    new_jobs = []
-    for job in jobs:
-        key = (job.title.lower(), job.company.lower())
-        if key not in seen:
-            seen.add(key)
-            new_jobs.append(job)
+    new_jobs, found, token = [], 0, None
+    for _ in range(DIGEST_MAX_SEARCHES):
+        try:
+            jobs, token = parse_jobs_page(sub['keywords'], location, token)
+        except Exception:
+            if not new_jobs:
+                raise
+            break #send what the first search found
+        found += len(jobs)
+        for job in jobs:
+            key = (job.title.lower(), job.company.lower())
+            if key not in seen:
+                seen.add(key)
+                new_jobs.append(job)
+        if len(new_jobs) >= DIGEST_JOBS or not token:
+            break
     if not new_jobs:
-        return f'nothing sent, none of the {len(jobs)} jobs found are new'
+        return f'nothing sent, none of the {found} jobs found are new'
 
     matches = rank_jobs(ResumeData(**resume_data), new_jobs)
     if not matches:
         raise RuntimeError('no jobs could be scored')
 
-    if not send_email(sub['email'], resume_data.get('full_name') or 'Job Seeker', matches[:10]):
+    top_matches = matches[:DIGEST_JOBS]
+    if not send_email(sub['email'], resume_data.get('full_name') or 'Job Seeker', top_matches):
         raise RuntimeError('the email could not be sent')
 
     #saved after sending, so a failed email is tried again the next day
+    #only the emailed jobs are saved, so the others can still be sent another day
     search_id = save_search(sub['user_id'], sub['keywords'], location)
-    save_matches(sub['user_id'], search_id, matches)
+    save_matches(sub['user_id'], search_id, top_matches)
     update_last_sent(sub['id'])
-    return f'sent {min(len(matches), 10)} jobs'
+    return f'sent {len(top_matches)} jobs ({found} found, {len(new_jobs)} new, {len(matches)} scored)'
 
 #returns how many people could not be emailed
 def run_daily_emails() -> int:

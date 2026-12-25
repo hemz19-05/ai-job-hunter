@@ -13,7 +13,7 @@ Search live job listings, see how well each one fits your resume, and download a
 - **Tailored resumes:** download a PDF rewritten for one job, based on your real experience.
 - **Direct links:** go to the job posting itself where a direct link is available.
 - **Accounts:** sign in with email or Google, reset a forgotten password, and reopen saved matches.
-- **Daily job alerts:** get your 10 best new matches by email.
+- **Daily job alerts:** get your 5 best new matches by email.
 - **Sample mode:** try the results page with made-up data, with no resume or account.
 
 ## Architecture
